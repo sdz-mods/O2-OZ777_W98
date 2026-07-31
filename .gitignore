@@ -1,0 +1,13 @@
+# Build artifacts (regenerated from src/ by build/build.bat)
+*.obj
+*.sys
+*.mpd
+*.pdb
+*.exp
+*.lib.tmp
+
+# Editor/OS cruft
+*.bak
+*~
+Thumbs.db
+desktop.ini

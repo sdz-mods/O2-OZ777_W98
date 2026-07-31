@@ -1,0 +1,7 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\S\DefaultIcon]
+@="C:\\WINDOWS\\SYSTEM\\O2SDCARD.ICO,0"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\S\DefaultLabel]
+@="SD Card"

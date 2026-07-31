@@ -1,0 +1,27 @@
+O2 Micro OZ777 SD Card Reader - Windows 98 SE driver (o2sd98)
+============================================================
+PCI 1217:8520.  NT SCSI miniport hosted by Win98 SCSIPORT.PDR (under IOS).
+Presents the SD card as a removable SCSI disk (drive S: after install).
+50 MHz SD High-Speed, 4-bit, SDMA with polled completion - no interrupts.
+
+INSTALL
+-------
+  Device manager > Add New Hardware > No (not in list) > select
+  "SCSI controllers" (or let it detect PCI 1217:8520) > Have Disk >
+  point at o2sd98.inf.  It copies o2sd98.mpd to \WINDOWS\SYSTEM\IOSUBSYS
+  and registers it (DevLoader=*IOS, PortDriver=o2sd98.mpd).  Reboot.
+
+After install, an inserted card should appear as a removable drive.
+
+DRIVE LETTER S: + SD-CARD ICON (automatic)
+------------------------------------------
+The INF install copies O2SDCARD.ICO and o2sdcfg.exe to \WINDOWS\SYSTEM
+and registers a one-shot RunOnce.  At the first logon after the install
+reboot, o2sdcfg silently:
+  - pins the reader's disk to drive letter S: (the per-device "reserved
+    drive letters" mechanism, so the letter never shifts when other
+    disks enumerate first), and
+  - registers the SD-card icon and the name "SD Card" for S: in
+    My Computer (shown even with no card inserted).
+Both take effect at the NEXT reboot, so the full sequence is:
+install -> reboot -> done.

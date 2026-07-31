@@ -1,0 +1,62 @@
+; o2sd98.inf - O2 Micro OZ777 SD card reader (PCI 1217:8520), Windows 98/98SE.
+;
+; Installs an NT-format SCSI miniport (o2sd98.mpd) into %windir%\system\iosubsys
+; and registers it as the device's PortDriver, so Win98's stock SCSIPORT.PDR
+; (under IOS) hosts it.
+;   Class=SCSIAdapter, DevLoader=*IOS, PortDriver=<name>.mpd.
+
+[Version]
+signature="$CHICAGO$"
+Class=SCSIAdapter
+ClassGUID={4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider=%SDZ%
+DriverVer=07/27/2026,0.1.0.0
+
+[Manufacturer]
+%SDZ%=Models
+
+[Models]
+%O2SD.DeviceDesc% = O2SD_Inst, PCI\VEN_1217&DEV_8520
+
+; --- Install ---------------------------------------------------------------
+[O2SD_Inst]
+CopyFiles=O2SD.CopyFiles, O2SD.CopyFilesSys
+AddReg=O2SD.AddReg, IOS.AddReg, O2SD.RunOnce
+
+[O2SD.CopyFiles]
+o2sd98.mpd
+
+[O2SD.CopyFilesSys]
+O2SDCARD.ICO
+o2sdcfg.exe
+
+[DestinationDirs]
+O2SD.CopyFiles    = 11, IOSUBSYS   ; 11 = %windir%\system, subdir IOSUBSYS
+O2SD.CopyFilesSys = 11             ; %windir%\system
+
+[O2SD.AddReg]
+HKR,,PortDriver,,o2sd98.mpd
+
+[IOS.AddReg]
+HKR,,DevLoader,,*IOS
+HKR,,DontLoadIfConflict,,"Y"
+
+; One-shot post-install config at the next logon: pins the reader's disk to
+; drive letter S: (stable regardless of enumeration order) and registers the
+; SD-card icon + "SD Card" name for S: in My Computer.
+[O2SD.RunOnce]
+HKLM,Software\Microsoft\Windows\CurrentVersion\RunOnce,o2sdcfg,,"o2sdcfg.exe"
+
+[SourceDisksNames]
+1 = %DiskName%,,,
+
+[SourceDisksFiles]
+o2sd98.mpd   = 1
+O2SDCARD.ICO = 1
+o2sdcfg.exe  = 1
+
+; --- Strings ---------------------------------------------------------------
+[Strings]
+SDZ            = "sdz-mods"
+DiskName       = "O2 Micro OZ777 SD Reader Driver Disk"
+O2SD.DeviceDesc = "O2 Micro OZ777 SD Card Reader"
