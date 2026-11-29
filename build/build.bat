@@ -21,19 +21,19 @@ rem  Win2000 DDK installs libs under lib\i386\free; a CAB-reconstructed tree use
 rem  libfre\i386 - include both so either layout works.
 set LIB=%DDK%\lib\i386\free;%DDK%\libfre\i386;%LIB%
 
-rem  A SCSI miniport is a NATIVE-subsystem kernel PE. It must call ONLY ScsiPortXxx
-rem  routines (no VxDCall, no ntoskrnl/HAL imports) so the same binary loads on both
-rem  NT and the Win9x SCSIPORT.PDR host. /FIcompat_vc6.h supplies the VC6 shims.
+rem  The miniport is a NATIVE-subsystem kernel PE with ScsiPortXxx imports.
+rem  Win98 VMM services are called inline for BAR mapping and DMA allocation;
+rem  this build targets Win9x, not NT. /FIcompat_vc6.h supplies the VC6 shims.
 set CF=/c /nologo /Zp8 /Gy /W3 /Gz /D_X86_=1 /Di386=1 /DWIN32=100 /DWINNT=1 /D_WIN32_WINNT=0x0500 /DSCSIPORT_COMPLIANT=1 /FIcompat_vc6.h
 
-for %%f in (sd_core miniport dbgser) do (
+for %%f in (sd_core miniport dbgser dma_mem) do (
     cl %CF% %%f.c
     if errorlevel 1 goto err
 )
 
 link /nologo /release /driver /align:512 /base:0x10000 /subsystem:native ^
      /entry:DriverEntry@8 /nodefaultlib /out:"%~dp0..\o2sd98.sys" ^
-     sd_core.obj miniport.obj dbgser.obj scsiport.lib
+     sd_core.obj miniport.obj dbgser.obj dma_mem.obj scsiport.lib
 if errorlevel 1 goto err
 
 rem  o2sdcfg.exe - post-install helper (plain Win32 console app for Win98:

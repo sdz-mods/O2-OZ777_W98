@@ -22,8 +22,9 @@ during transfers.
   → `SCSIPORT.PDR` calls `HwFindAdapter`.
 - **SDMA data path with polled completion.** Data moves by bus-master SDMA
   through physically contiguous, 64 KB-aligned bounce buffers from
-  `ScsiPortGetUncachedExtension`; completion is a register poll, never an
-  interrupt. Writes go through a 256 KB write-behind coalescer (Win98's
+  the Win98 VMM page allocator, within the controller's 32-bit DMA address
+  range; completion is a register poll, never an interrupt. Writes go through
+  a 256 KB write-behind coalescer (Win98's
   VFAT flushes removable media one 4 KB VCACHE page per `WRITE(10)`, and the
   card charges ~0.5 ms program time per operation — coalescing into 512-block
   CMD25 batches is what lifts writes from ~2 MB/s to ~17 MB/s),
@@ -31,7 +32,13 @@ during transfers.
   the SRB is parked and resumed from the miniport timer (`RequestTimerCall`),
   so the writing thread sleeps in the scheduler instead of the driver burning
   ring-0 cycles — that is what keeps the GUI alive during large copies.
-  A pure polled-PIO path remains as fallback.
+  If the preferred allocation fails, the driver tries 64 KB write buffers,
+  then falls back to polled PIO if DMA memory is unavailable. It avoids
+  `ScsiPortGetUncachedExtension`: on Win98, a failed large allocation can
+  enter an IOS fallback that truncates the size to 16 bits and corrupts memory.
+  No SCSIPORT patching is required. Buffers are retained for the initialized
+  adapter's lifetime and freed if controller setup fails; live adapter unload
+  is not implemented.
 - **Full O2 vendor init, self-contained.** The OZ777 does not work in its
   power-on state: without the FUJIN2 vendor init (PLL setting `0x304`, SD output
   delay `0x350` (ported from Linux `sdhci-pci-o2micro.c`), every command dies with
@@ -82,6 +89,8 @@ currently supported (UHS cards will work, but at HS speed).
 src/sd_core.c     SDHCI + SD protocol (SeaBIOS-derived) + SDMA engine
 src/sd_core.h     SD-core interface
 src/miniport.c    SCSI miniport: coalescer, parking, vendor init, PnP glue
+src/dma_mem.c     Win98 VMM contiguous DMA allocation and release
+src/dma_mem.h     DMA allocation ownership and interface
 src/o2sdcfg.c     one-shot post-install helper (drive letter S: + icon keys)
 src/dbgser.c      raw-16550 serial trace (see debug.h to enable/disable)
 src/debug.h       DBG/DBGX macros, O2SD_SERIAL_DEBUG switch

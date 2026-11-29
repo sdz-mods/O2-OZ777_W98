@@ -17,6 +17,7 @@
 
 #include "sd_core.h"
 #include "debug.h"
+#include "dma_mem.h"
 
 /* Per-adapter state (SCSIPORT device extension). */
 typedef struct {
@@ -26,7 +27,7 @@ typedef struct {
 
     /*
      * SDMA + write-coalescing. Sequential small writes are accumulated in a
-     * physically contiguous bounce (uncached extension) and flushed as ONE
+     * physically contiguous VMM-owned bounce and flushed as ONE
      * multi-block SDMA write when the run breaks, the buffer fills, a
      * flush-class request arrives, or the idle timer fires. Reads DMA into
      * their own bounce. Write bounces are 256 KB when the big allocation
@@ -35,6 +36,7 @@ typedef struct {
      * better than 64 KB ops), else 64 KB; wc_cap holds the capacity in
      * blocks. dma_ok=0 -> legacy PIO path (all allocations failed).
      */
+    O2_DMA_MEMORY dma_memory;    /* owned for the initialized adapter lifetime */
     int    dma_ok;
     PUCHAR wbufA, wbufB;          /* ping-pong write bounces (naturally aligned) */
     ULONG  wpaA, wpaB;            /* their physical addresses */
@@ -637,56 +639,49 @@ static ULONG O2SdFindAdapter(PVOID DeviceExtension, PVOID HwContext,
 
     ext->media_changed = 0;
 
-    /*
-     * SDMA bounce buffers: one physically contiguous uncached-extension
-     * chunk, carved into ping-pong write accumulation windows A/B plus a
-     * 64 KB read bounce, each naturally aligned so no transfer ever crosses
-     * the 512 KB SDMA boundary. Preferred tier: 256 KB write bounces (one
-     * 512-block CMD25 per flush amortizes the fixed per-operation cost 4x
-     * over 64 KB ops); if that allocation fails, fall back to the proven
-     * 64 KB tier, and with no uncached extension at all to the polled-PIO
-     * path (dma_ok=0).
-     */
+    /* Own the buffer directly: Win98 ScsiPortGetUncachedExtension can
+     * truncate a failed large request in its IOS fallback and corrupt memory.
+     * PG_SYS fixed storage lasts for the adapter's boot lifetime. This driver
+     * does not implement live adapter unload; do not free while timer/I/O runs.
+     * On failed initialization below, free before returning SP_RETURN_ERROR. */
     ext->dma_ok = 0;
-    ext->wc_dirty = 0;
-    ext->wc_active = 0;
-    ext->fl_active = 0;
-    ext->wfill = 0;
+    zmem(&ext->dma_memory, sizeof(ext->dma_memory));
+    ext->wc_dirty = ext->wc_active = ext->fl_active = ext->wfill = 0;
     ext->pend_srb = NULL;
     ext->tick_ok = 0;
     {
-        ULONG wsize = 0x40000;    /* per-write-bounce bytes (tier 1: 256 KB) */
-        ULONG req = 2 * wsize + 0x10000 + (wsize - 4);   /* + alignment slack */
-        PUCHAR u = (PUCHAR)ScsiPortGetUncachedExtension(ext, ConfigInfo, req);
-        if (u == NULL) {
-            wsize = 0x10000;      /* tier 2: 64 KB bounces */
-            req = 2 * wsize + 0x10000 + (wsize - 4);
-            u = (PUCHAR)ScsiPortGetUncachedExtension(ext, ConfigInfo, req);
-        }
-        if (u != NULL) {
-            ULONG l = req;
-            SCSI_PHYSICAL_ADDRESS pa =
-                ScsiPortGetPhysicalAddress(ext, NULL, u, &l);
-            ULONG p = pa.LowPart;
-            ULONG off = (wsize - (p & (wsize - 1))) & (wsize - 1);
-            if (p != 0) {
-                ext->wbufA = u + off;              ext->wpaA = p + off;
-                ext->wbufB = ext->wbufA + wsize;   ext->wpaB = ext->wpaA + wsize;
-                ext->rbuf  = ext->wbufA + 2 * wsize;
-                ext->rpa   = ext->wpaA + 2 * wsize;
-                ext->wc_cap = wsize / SD_SECTOR_SIZE;
-                ext->dma_ok = 1;
+        ULONG tier;
+        for(tier=0;tier<2;tier++) {
+            ULONG wsize=tier==0 ? 0x40000UL : 0x10000UL;
+            ULONG req=2*wsize+0x10000UL+(wsize-4);
+            ULONG p,off;
+            if(!o2_dma_allocate(&ext->dma_memory,req,0x100000UL)) {
+                if(ext->dma_memory.handle) return SP_RETURN_ERROR; /* failed cleanup */
+                continue;
             }
-            DBG("o2sd: dma bounce wpaA="); DBGX(ext->wpaA);
-            DBG(" rpa="); DBGX(ext->rpa);
-            DBG(" cap="); DBGX(ext->wc_cap); DBG("\n");
-        } else {
-            DBG("o2sd: no uncached ext - PIO fallback\n");
+            p=ext->dma_memory.physical;
+            off=(wsize-(p&(wsize-1)))&(wsize-1);
+            if(off>ext->dma_memory.bytes-(2*wsize+0x10000UL)) {
+                if(!o2_dma_release(&ext->dma_memory)) return SP_RETURN_ERROR;
+                continue;
+            }
+            ext->wbufA=ext->dma_memory.linear+off; ext->wpaA=p+off;
+            ext->wbufB=ext->wbufA+wsize; ext->wpaB=ext->wpaA+wsize;
+            ext->rbuf=ext->wbufA+2*wsize; ext->rpa=ext->wpaA+2*wsize;
+            ext->wc_cap=wsize/SD_SECTOR_SIZE;
+            ext->dma_ok=1;
+            DBG("o2sd: DMA selected tier="); DBGX(tier);
+            DBG(" wpaA="); DBGX(ext->wpaA); DBG(" rpa="); DBGX(ext->rpa);
+            DBG(" capacity="); DBGX(ext->wc_cap); DBG("\n");
+            break;
         }
+        if(!ext->dma_ok) DBG("o2sd: DMA unavailable; PIO fallback\n");
     }
 
     if (sd_controller_setup(&ext->dev, base) < 0) {
         DBG("o2sd: controller setup failed\n");
+        o2_dma_release(&ext->dma_memory);
+        ext->dma_ok=0;
         return SP_RETURN_ERROR;
     }
     /* Try an initial card init; harmless if no card (present stays 0). */
